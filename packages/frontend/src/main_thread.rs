@@ -26,6 +26,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use awsm_renderer_settings::fullscreen::{self, FullscreenHooks};
 use awsm_renderer_settings::{
     probe_gpu, GpuInfo, SettingsConfig, SettingsHooks, SettingsOptions, SettingsPanel,
     SettingsStore, SettingsToWorker, SettingsUi,
@@ -188,7 +189,7 @@ pub fn start() -> Result<(), JsValue> {
         }))
         .child(html!("div", {
             .class("hud")
-            .text("single-player-game-physics\nW/A/S/D or arrows: roll · Space: jump · click: drop a ball\nright-drag: orbit · wheel: zoom\ntouch: swipe to fling the ball · tap to drop\nsound starts on your first key or click\n")
+            .text("single-player-game-physics\nW/A/S/D or arrows: roll · Space: jump · click: drop a ball\nright-drag: orbit · wheel: zoom · F: fullscreen\ntouch: swipe to fling the ball · tap to drop\nsound starts on your first key or click\n")
             .child(html!("span", {
                 .text_signal(status.signal_cloned())
             }))
@@ -274,10 +275,14 @@ fn setup(
     // them. The modal, the reduced-quality notice and the "compiling
     // pipelines" overlay go into the body, after the Settings button.
     let body = dominator::body();
+    let corner = element("div", "corner-btns");
+    let fullscreen = fullscreen_button()?;
+    corner.append_child(&fullscreen)?;
     let settings_button = element("button", "settings-btn");
     let _ = settings_button.set_attribute("type", "button");
     settings_button.set_text_content(Some("Settings"));
-    body.append_child(&settings_button)?;
+    corner.append_child(&settings_button)?;
+    body.append_child(&corner)?;
     let settings = SettingsPanel::new(
         &body,
         &canvas,
@@ -778,3 +783,32 @@ fn app_base(window: &web_sys::Window) -> String {
     }
     format!("{}{}", origin.trim_end_matches('/'), path)
 }
+
+/// The bottom-right Fullscreen button, beside Settings. The kit
+/// (`awsm_renderer_settings::fullscreen`) makes it (and F) toggle the
+/// browser's real fullscreen of the whole page, keeps its `aria-pressed` in
+/// step (index.html swaps the icon on it) and hides it where the page cannot
+/// go fullscreen. The canvas follows the screen through the settings' canvas
+/// observer.
+fn fullscreen_button() -> Result<HtmlElement, JsValue> {
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| JsValue::from_str("no document"))?;
+    let button: HtmlElement = document
+        .create_element("button")?
+        .dyn_into()
+        .map_err(JsValue::from)?;
+    button.set_class_name("fullscreen-btn");
+    button.set_attribute("type", "button")?;
+    button.set_attribute("aria-label", "Fullscreen")?;
+    button.set_attribute("title", "Fullscreen (F)")?;
+    button.set_inner_html(FULLSCREEN_ICONS);
+    fullscreen::install(Some(&button), FullscreenHooks::default());
+    Ok(button)
+}
+
+/// Brackets out (enter) and in (leave); index.html shows one by `aria-pressed`.
+const FULLSCREEN_ICONS: &str = concat!(
+    r#"<svg class="fs-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg>"#,
+    r#"<svg class="fs-leave" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6"/></svg>"#,
+);

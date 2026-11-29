@@ -221,6 +221,7 @@ fn about_tab() -> Vec<Dom> {
             ("Wheel", "zoom"),
             ("Swipe (touch)", "fling the ball"),
             ("Tap (touch)", "drop a ball"),
+            ("F", "fullscreen (Esc leaves it)"),
             (
                 "Stats, Settings",
                 "what each thread is doing; resolution and anti-aliasing",
