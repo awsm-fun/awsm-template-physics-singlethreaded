@@ -22,6 +22,7 @@
 //!   worker ──(RenderMsg: progress / ready / error)──▶ main
 //!   worker ──(AudioMsg: roll / wall-hit / land / clack)──▶ main ──▶ WebAudio
 //!   main ──(kit: resize / anti-alias, on a Settings change)──▶ worker
+//!   main ──(kit: taa-scale, from the resolution auto-tuner)──▶ worker
 //!   worker ──(kit: aa-compile-*)──▶ main ──▶ "compiling pipelines" overlay
 //!   worker ──(kit: stats, ~1 Hz)──▶ main ──▶ stats panel
 //!   main ──(kit: stats-view on a panel toggle, stats-page ~1 Hz)──▶ worker

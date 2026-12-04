@@ -22,10 +22,10 @@
 //!    main.
 //!
 //! The Settings and the Stats panel are awsm-renderer-kit's: main posts the
-//! kit's `anti-alias` / `resize` / `stats-view` / `stats-page` here, and this
-//! worker applies the settings and runs the stats collector (see `stats`),
-//! which times the frame's phases and the steps' phases only while their
-//! groups are open.
+//! kit's `anti-alias` / `resize` / `taa-scale` / `stats-view` / `stats-page`
+//! here, and this worker applies the settings and runs the stats collector
+//! (see `stats`), which times the frame's phases and the steps' phases only
+//! while their groups are open.
 //!
 //! ## Pacing (why this shape, for smoothest motion)
 //!
@@ -55,8 +55,8 @@ use web_sys::OffscreenCanvas;
 
 use awsm_renderer::transforms::TransformKey;
 use awsm_renderer_settings::{
-    apply_anti_aliasing, post_to_page, scene_anti_aliasing, AaMode, SettingsToPage,
-    SettingsToWorker,
+    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode,
+    SettingsToPage, SettingsToWorker,
 };
 use awsm_renderer_stats::{
     post_report, stats_logging, FrameInput, RendererTimings, StatsCollector, StatsToWorker,
@@ -79,6 +79,9 @@ type SharedCameraQueue = Rc<RefCell<CameraQueue>>;
 type DropQueue = Rc<RefCell<Vec<(f32, f32)>>>;
 /// A pending Settings anti-aliasing change, applied off the render path.
 type PendingAa = Rc<Cell<Option<AaMode>>>;
+/// The page auto-tuner's latest TAA render scale (the kit's `taa-scale`),
+/// applied by the render loop.
+type PendingTaaScale = Rc<Cell<Option<f32>>>;
 /// The Stats panel's numbers (awsm-renderer-stats): the render loop feeds
 /// it, main's `stats-view` / `stats-page` reach it through the message
 /// handler.
@@ -299,6 +302,7 @@ async fn run(
     // a long, silent, avoidable stall on every load for e.g. every touch
     // device, whose default is MSAA off.)
     let pending_aa: PendingAa = Rc::new(Cell::new(None));
+    let pending_taa_scale: PendingTaaScale = Rc::new(Cell::new(None));
     let stats: SharedStats = Rc::new(RefCell::new(StatsCollector::new(stats::config())));
     install_message_handler(
         canvas.clone(),
@@ -306,6 +310,7 @@ async fn run(
         camera_queue.clone(),
         drops.clone(),
         pending_aa.clone(),
+        pending_taa_scale.clone(),
         stats.clone(),
     );
     // The panel's "starting…" until the scene is on screen.
@@ -596,6 +601,17 @@ async fn run(
             reschedule(&raf_run);
             return;
         };
+        // The auto-tuner's TAA render scale (the kit's `taa-scale`): sync, no
+        // compile, TAA keeps its history. Only here, with the renderer in hand
+        // and no anti-aliasing change pending or running (an `anti-alias`
+        // drops a pending one: the new mode brings its own scale).
+        if let Some(scale) = pending_taa_scale.take() {
+            match apply_taa_scale(r, scale) {
+                Ok(Some(applied)) => tracing::info!("game worker: TAA render scale {applied}"),
+                Ok(None) => {}
+                Err(message) => tracing::warn!("game worker: {message}"),
+            }
+        }
         let work_t0 = perf.now();
         let mut stats_ref = stats.borrow_mut();
         let stats = &mut *stats_ref;
@@ -806,13 +822,14 @@ fn install_message_handler(
     camera_queue: SharedCameraQueue,
     drops: DropQueue,
     pending_aa: PendingAa,
+    pending_taa_scale: PendingTaaScale,
     stats: SharedStats,
 ) {
     let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
     let cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
         let data = e.data();
-        // The kit's messages first: Settings' `resize` and `anti-alias`, the
-        // stats panel's `stats-view` and `stats-page`.
+        // The kit's messages first: Settings' `resize`, `anti-alias` and
+        // `taa-scale`, the stats panel's `stats-view` and `stats-page`.
         match SettingsToWorker::from_js(&data) {
             // Canvas resize (the Settings panel follows the canvas's layout
             // size and the resolution slider): the worker owns the
@@ -825,9 +842,17 @@ fn install_message_handler(
                 return;
             }
             // An anti-aliasing change: the render loop applies it (a newer
-            // one replaces one not applied yet).
+            // one replaces one not applied yet, and drops a pending TAA
+            // scale: the new mode brings its own).
             Some(Ok(SettingsToWorker::AntiAlias { mode })) => {
                 pending_aa.set(Some(mode));
+                pending_taa_scale.set(None);
+                return;
+            }
+            // The page's auto-tuner moved TAA's internal render scale: the
+            // render loop applies the latest one (`apply_taa_scale`).
+            Some(Ok(SettingsToWorker::TaaScale { scale })) => {
+                pending_taa_scale.set(Some(scale));
                 return;
             }
             Some(Err(err)) => {

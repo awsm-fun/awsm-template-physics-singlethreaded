@@ -28,8 +28,8 @@ use std::rc::Rc;
 
 use awsm_renderer_settings::fullscreen::{self, FullscreenHooks};
 use awsm_renderer_settings::{
-    probe_gpu, GpuInfo, SettingsConfig, SettingsHooks, SettingsOptions, SettingsPanel,
-    SettingsStore, SettingsToWorker, SettingsUi,
+    probe_gpu, AutoTuneHooks, GpuInfo, SettingsConfig, SettingsHooks, SettingsOptions,
+    SettingsPanel, SettingsStore, SettingsToWorker, SettingsUi, TuneSummary,
 };
 use awsm_renderer_stats::{StatsHooks, StatsPanel, StatsToWorker};
 use dominator::{clone, html};
@@ -86,11 +86,14 @@ const PAGE_CUES_PART: &str = "sound cues";
 ///   points at Settings). A stored choice always wins, and `?aa=<id>`
 ///   overrides it for one session.
 /// - **Resolution** (the fill-rate lever): the canvas renders at
-///   `devicePixelRatio × scale` device pixels, 50–100% in 5% steps. The
-///   default is native resolution capped at a 2.8 MP pixel budget (never
-///   below an effective DPR of 1), and lower on a touch device (60%) or a
-///   software GPU (50%). TAA's upscaling presets scale the renderer's
-///   internal size on top of it.
+///   `devicePixelRatio × scale` device pixels, from 50% in 5% steps (up to
+///   200% on a ~1x desktop display, 100% on a dense one). The default is
+///   native resolution capped at a 2.8 MP pixel budget (never below an
+///   effective DPR of 1), and lower on a touch device (60%) or a software
+///   GPU (50%). TAA's upscaling presets scale the renderer's internal size
+///   on top of it. The kit's auto-tuner moves the default from there (see
+///   `feed_tuner`); a slider drag makes the scale the user's, which it never
+///   moves.
 fn settings_config() -> SettingsConfig {
     SettingsConfig::default()
 }
@@ -98,6 +101,23 @@ fn settings_config() -> SettingsConfig {
 fn post<T: Serialize>(worker: &Worker, msg: &T) {
     if let Ok(v) = serde_wasm_bindgen::to_value(msg) {
         let _ = worker.post_message(&v);
+    }
+}
+
+/// A stats report from the worker feeds the resolution auto-tuner (reports
+/// still showing a `status` have no figures yet). `may_raise` is always
+/// true: this page has no rounds or menus to wait for.
+fn feed_tuner(settings: &SettingsPanel, stats: &StatsPanel) {
+    if let Some(report) = stats.last_report().filter(|r| r.status.is_none()) {
+        let s = report.summary;
+        settings.tune(
+            TuneSummary {
+                gpu_ms: s.gpu_ms,
+                fps: s.fps,
+                refresh_ms: s.refresh_ms,
+            },
+            true,
+        );
     }
 }
 
@@ -354,7 +374,11 @@ fn setup(
     let on_msg = Closure::<dyn FnMut(MessageEvent)>::new(
         clone!(audio, status, settings, stats, cues_ms, perf => move |e: MessageEvent| {
             let data = e.data();
-            if settings.handle_js(&data) || stats.handle_js(&data) {
+            if settings.handle_js(&data) {
+                return;
+            }
+            if stats.handle_js(&data) {
+                feed_tuner(&settings, &stats);
                 return;
             }
             // Audio cue → the WebAudio player.
@@ -373,8 +397,10 @@ fn setup(
                     loading_done();
                     status.set("playing — roll · Space jump · click drops a ball · right-drag orbit".into());
                     // The game is visible now — if this load applied the
-                    // reduced touch-device defaults, say so.
+                    // reduced touch-device defaults, say so. The resolution
+                    // auto-tuner's warm-up starts here too.
                     settings.ready();
+                    settings.tune_ready();
                 }
                 Ok(RenderMsg::Error { message }) => {
                     loading_log(&format!("ERROR: {message}"));
@@ -415,6 +441,18 @@ fn setup(
             extra_rows: Vec::new(),
         },
     );
+    // The kit's resolution auto-tuner: from the stats reports (`feed_tuner`)
+    // it moves the canvas scale (through `on_resize` above) and, under TAA,
+    // TAA's internal render scale (`taa-scale`, applied by the worker). A
+    // user's own resolution choice is never moved.
+    settings.auto_tune(AutoTuneHooks {
+        post_taa_scale: Box::new(clone!(worker => move |scale| {
+            post_kit(&worker, SettingsToWorker::TaaScale { scale }.to_js());
+        })),
+        log: Some(Box::new(|line: &str| tracing::info!("[tune] {line}"))),
+        on_advice: None,
+        on_struggling: None,
+    });
     // Camera pose → the worker, once per main frame while it changes.
     install_camera(&window, worker.clone(), camera.clone(), stats, cues_ms)?;
     // Pointer: click drops a ball, right-drag orbits, wheel zooms, touch flings.
