@@ -245,7 +245,12 @@ applied live and remembered (`localStorage`, prefix `awsm_box3d_st_`):
   lowers the scale (under TAA, TAA's internal render scale first: the kit's
   `taa-scale` message) and raises it, above native where the GPU has the
   time. Dragging the slider makes the scale yours (stored, never tuned);
-  **Auto** beside it goes back to automatic and tunes from scratch.
+  **Auto** beside it goes back to automatic and tunes from scratch. It
+  lowers only for missed frames, ignores the first seconds of warm-up,
+  and remembers where it settled per display for the next visit. If it
+  runs out of levers, or frames are missed at a scale you chose, a small
+  banner (the kit's, styled in `index.html`) says so after a few seconds
+  without input.
 - **Anti-aliasing**: Off, SMAA, MSAA 4×, TAA, and TAA's upscaling presets
   Quality (67%), Balanced (58%) and Performance (50%), which shade fewer
   pixels and rebuild the output at the resolution above. TAA is the
@@ -444,7 +449,7 @@ git submodule at `vendor/box3d` and built by the local `packages/box3d-sys` crat
 [Box3D — C physics inside the same wasm module](#box3d--c-physics-inside-the-same-wasm-module)
 and `BOX3D.md` for the integration reference.
 
-All Rust crates are from **crates.io** — `awsm-renderer` family `0.46`,
+All Rust crates are from **crates.io** — `awsm-renderer` family `0.47`,
 `awsm-audio` family `2.5`, `dominator` / `futures-signals`, `glam` `0.32`,
 `libm` (the wasm libc shim's transcendentals) — with **two** exceptions.
 `awsm-renderer-settings` and `awsm-renderer-stats` (the Settings and Stats

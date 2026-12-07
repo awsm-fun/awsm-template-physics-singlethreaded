@@ -106,7 +106,8 @@ fn post<T: Serialize>(worker: &Worker, msg: &T) {
 
 /// A stats report from the worker feeds the resolution auto-tuner (reports
 /// still showing a `status` have no figures yet). `may_raise` is always
-/// true: this page has no rounds or menus to wait for.
+/// true: this page has no rounds or menus to wait for (0.1.8's
+/// behaviour; `tune_in(summary, None, None)` would wait for 3 s without input).
 fn feed_tuner(settings: &SettingsPanel, stats: &StatsPanel) {
     if let Some(report) = stats.last_report().filter(|r| r.status.is_none()) {
         let s = report.summary;
@@ -445,6 +446,10 @@ fn setup(
     // it moves the canvas scale (through `on_resize` above) and, under TAA,
     // TAA's internal render scale (`taa-scale`, applied by the worker). A
     // user's own resolution choice is never moved.
+    // With `on_advice` / `on_struggling` left `None`, the kit shows its own
+    // banner (styled as `.tune-banner` in index.html) when it runs out of
+    // levers or frames are missed at a resolution the user chose;
+    // `settings.set_tune_banner(None)` after this call silences it.
     settings.auto_tune(AutoTuneHooks {
         post_taa_scale: Box::new(clone!(worker => move |scale| {
             post_kit(&worker, SettingsToWorker::TaaScale { scale }.to_js());
