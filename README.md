@@ -68,13 +68,12 @@ stereo image tracks the view too (see [Audio](#audio)).
 Sound starts on your **first key or click** (browser autoplay policy requires a
 user gesture).
 
-Other tasks: `task build` (production build into `dist/`), `task check`
-(`cargo check`, no serve), `task lint` (clippy), `task fmt` (format),
-`task clean`; `cargo test -p box3d-sys` runs the native Box3D + FFI
-struct-layout tests. CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, the
-`box3d-sys` host tests, and `task lint` on every push and PR; on merge to
-`main`, `.github/workflows/deploy.yml` builds and publishes `dist/` to GitHub
-Pages.
+Other tasks: `task build` (production build into `dist/`), `task check` (everything
+CI runs: formatting, `box3d-sys`'s native tests, clippy with warnings as errors),
+`task fmt`, `task clean`, and `task editors` (the servers that connect Claude Code to
+[scene.awsm.fun](https://scene.awsm.fun) and [audio.awsm.fun](https://audio.awsm.fun)).
+On every merge to `main`, `.github/workflows/deploy.yml` builds and publishes `dist/`
+to GitHub Pages.
 
 ## The loop
 
@@ -344,7 +343,8 @@ Three things a shared-memory threaded wasm build would need are simply **absent*
   build flags live in `.cargo/config.toml` — the two dep cfgs
   (`web_sys_unstable_apis`, `getrandom` wasm backend) and `+simd128` — and they
   apply to every build (trunk, `cargo check`, rust-analyzer), so there's nothing
-  to repeat or keep in sync.
+  to repeat or keep in sync. (`task build` adds one that changes no code: it keeps
+  your home folder's path out of the wasm.)
 - **no COOP/COEP headers and no `coi-serviceworker`.** Without a shared
   `WebAssembly.Memory` there's nothing for `crossOriginIsolated` to gate, so the
   build runs on any static host as-is.
@@ -449,8 +449,8 @@ git submodule at `vendor/box3d` and built by the local `packages/box3d-sys` crat
 [Box3D — C physics inside the same wasm module](#box3d--c-physics-inside-the-same-wasm-module)
 and `BOX3D.md` for the integration reference.
 
-All Rust crates are from **crates.io** — `awsm-renderer` family `0.47`,
-`awsm-audio` family `2.5`, `dominator` / `futures-signals`, `glam` `0.32`,
+All Rust crates are from **crates.io** — `awsm-renderer` family `0.49`,
+`awsm-audio` family `2.7`, `dominator` / `futures-signals`, `glam` `0.32`,
 `libm` (the wasm libc shim's transcendentals) — with **two** exceptions.
 `awsm-renderer-settings` and `awsm-renderer-stats` (the Settings and Stats
 panels) come from the

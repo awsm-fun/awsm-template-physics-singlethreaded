@@ -47,6 +47,12 @@ fn main() {
         // (https://box2d.org/posts/2024/08/determinism/); required for the M6
         // SIMD-vs-scalar parity test to be meaningful.
         .flag("-ffp-contract=off")
+        // Box3D's asserts carry the path of their source file. Keep the folder
+        // it was built in, and so your home folder's name, out of the wasm.
+        .flag(format!(
+            "-ffile-prefix-map={}/=box3d-sys/",
+            manifest.display()
+        ))
         .include(vendor.join("include"))
         .include(vendor.join("src"))
         .warnings(false);

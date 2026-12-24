@@ -110,7 +110,7 @@ const PERIOD_EMA_ALPHA: f64 = 0.1;
 /// release to the next, so a browser that cached an older transcoder (wasm
 /// included: the worker carries the query over to it) would otherwise pair
 /// it with the new JS. Bump it together with awsm-renderer in Cargo.toml.
-const BASIS_VERSION: &str = "0.47.0";
+const BASIS_VERSION: &str = "0.49.0";
 
 /// A drawn ball that moves farther than this in one frame (m) teleported
 /// (physics' fall-through respawn): under TAA its motion history is reset,
@@ -337,6 +337,13 @@ async fn run(
         .build()
         .await
         .map_err(|e| JsValue::from_str(&format!("build renderer: {e}")))?;
+    // The browser can take the GPU away for good (a driver reset, a crashed GPU
+    // process): every later frame is then silently blank. Say so on the page.
+    renderer.gpu.on_device_lost(|reason| {
+        post_to_main(&RenderMsg::Error {
+            message: format!("the GPU was lost ({reason}): reload the page to start again"),
+        });
+    });
     post_progress(&format!(
         "WebGPU device + renderer ready (anti-aliasing: {})",
         AaMode::from_anti_aliasing(&renderer.anti_aliasing).label()
