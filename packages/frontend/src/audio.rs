@@ -69,7 +69,7 @@ use web_sys::js_sys;
 use crate::protocol::AudioMsg;
 
 /// The tabletop's world half-extents in x and z, kept in sync by hand with the
-/// scene's `Tabletop_Collider` (`media/bundle/scene.toml`: centered on the
+/// scene's `Tabletop_Collider` (`media/live/bundle/scene.toml`: centered on the
 /// origin, `half_extents = [3.0, 0.1, 2.0]`). Source positions are clamped to
 /// these so a stray body can't drag its sound off the stage.
 const TABLE_HALF_X: f32 = 3.0;
