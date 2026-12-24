@@ -38,9 +38,9 @@ box3d-sys = { path = "packages/box3d-sys" }
 #                              shipped game uses; also re-exports the Basis KTX2
 #                              transcoder config as `scene_loader::basis`, so no
 #                              direct -codec-basis dep.
-awsm-renderer = "0.49.1"
-awsm-renderer-scene = "0.49.1"
-awsm-renderer-scene-loader = { version = "0.49.1", features = ["http"] }
+awsm-renderer = "0.49.2"
+awsm-renderer-scene = "0.49.2"
+awsm-renderer-scene-loader = { version = "0.49.2", features = ["http"] }
 
 # ── Settings and stats, shared by every awsm-renderer app ───────────────────
 # awsm-renderer-kit (https://github.com/awsm-fun/awsm-renderer-kit):
