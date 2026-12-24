@@ -33,6 +33,12 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
+      # For the checks in tools/ (they read zstd files, which node 22.15 brought).
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
       - name: Install Task
         uses: arduino/setup-task@v2
         with:
@@ -49,3 +55,47 @@ jobs:
       # tests), and clippy with warnings as errors.
       - name: Check
         run: task check
+
+  # What deploy.yml does on `main`, so that it can't break there first.
+  build:
+    name: build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # vendor/box3d is a git submodule — box3d-sys compiles it into the bundle
+      # (ubuntu's stock clang has the wasm backend).
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      # Stable: plain single-threaded wasm build (no `-Z build-std`).
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Trunk
+        uses: jetli/trunk-action@v0.5.0
+        with:
+          version: latest
+
+      # For the checks in tools/ (they read zstd files, which node 22.15 brought).
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install Task
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "physics-singlethreaded"
+          cache-on-failure: true
+
+      - name: Build
+        run: task build
