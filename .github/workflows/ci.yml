@@ -33,7 +33,6 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
-      # `task lint` runs clippy for the wasm target.
       - name: Install Task
         uses: arduino/setup-task@v2
         with:
@@ -43,16 +42,10 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "single-player-game-physics"
+          shared-key: "physics-singlethreaded"
           cache-on-failure: true
 
-      - name: Format
-        run: cargo fmt --all -- --check
-
-      # Native Box3D build + FFI struct-layout assertions + falling-sphere
-      # smoke tests (serial AND internal-pthread-scheduler configs).
-      - name: Test box3d-sys (host)
-        run: cargo test -p box3d-sys
-
-      - name: Lint (clippy, wasm)
-        run: task lint
+      # Formatting, box3d-sys's native tests (struct layouts, falling-sphere smoke
+      # tests), and clippy with warnings as errors.
+      - name: Check
+        run: task check
