@@ -16,6 +16,8 @@
 //!   `scheduler.c`): referenced by `physics_world.c` but unreachable when the
 //!   world def supplies task callbacks or `workerCount == 1` — stubbed to
 //!   trap LOUDLY if ever hit (means the world was misconfigured).
+//! - **Semaphore** (`b3CreateSemaphore` family, from `timer.c`): only used by a
+//!   world with an `enqueueTask` but no `finishTask`, so stubbed to trap too.
 //! - **Mutex** (`b3CreateMutex` family, from the excluded `timer.c`): real
 //!   spinlocks — `physics_world.c` and `recording.c` do take them.
 //! - **Log sink**: `b3dsys_shim_log`, the target of the shim `printf` (Box3D
@@ -121,39 +123,6 @@ libm_shim! {
     remainderf(x, y), nextafterf(from, to),
 }
 
-// ─── b3Hash ──────────────────────────────────────────────────────────────────
-
-/// Port of `timer.c`'s `b3Hash` (djb2 folded 8 bytes/iteration) — the one
-/// target-independent function parked in the excluded file. wasm32 is
-/// little-endian, so the big-endian byte-swap branch is dropped. Hull/mesh
-/// content identity depends on this matching the C exactly — re-check against
-/// `vendor/box3d/src/timer.c` on any submodule bump (the sys tests can't run
-/// on wasm, but native runs the C original; divergence would only affect
-/// recording replay hashes, not simulation).
-#[no_mangle]
-unsafe extern "C" fn b3Hash(hash: u32, data: *const u8, count: i32) -> u32 {
-    let mut result = hash;
-    let count = count as usize;
-    let mut i = 0;
-    while i + 8 <= count {
-        let mut bytes = [0u8; 8];
-        core::ptr::copy_nonoverlapping(data.add(i), bytes.as_mut_ptr(), 8);
-        let word = u64::from_le_bytes(bytes);
-        result = (result << 5).wrapping_add(result).wrapping_add(word as u32);
-        result = (result << 5)
-            .wrapping_add(result)
-            .wrapping_add((word >> 32) as u32);
-        i += 8;
-    }
-    while i < count {
-        result = (result << 5)
-            .wrapping_add(result)
-            .wrapping_add(*data.add(i) as u32);
-        i += 1;
-    }
-    result
-}
-
 // ─── timer / profiling stubs (feed b3Profile only) ───────────────────────────
 
 #[no_mangle]
@@ -210,7 +179,7 @@ extern "C" fn b3SchedulerEnqueueTask(
     _task: *mut c_void,
     _task_context: *mut c_void,
     _user_context: *mut c_void,
-    _name: *const c_char,
+    _task_type: i32,
 ) -> *mut c_void {
     scheduler_unreachable("box3d-sys: b3SchedulerEnqueueTask reached on wasm");
 }
@@ -218,6 +187,33 @@ extern "C" fn b3SchedulerEnqueueTask(
 #[no_mangle]
 extern "C" fn b3SchedulerFinishTask(_user_task: *mut c_void, _user_context: *mut c_void) {
     scheduler_unreachable("box3d-sys: b3SchedulerFinishTask reached on wasm");
+}
+
+// ─── semaphore stubs (must never run) ────────────────────────────────────────
+
+/// Box3D creates semaphores for a world with an `enqueueTask` but no
+/// `finishTask`. Every world here has both, or neither.
+#[no_mangle]
+extern "C" fn b3CreateSemaphore(_init_count: i32) -> *mut c_void {
+    scheduler_unreachable(
+        "box3d-sys: b3CreateSemaphore reached on wasm — a world def with \
+         enqueueTask must set finishTask too",
+    );
+}
+
+#[no_mangle]
+extern "C" fn b3DestroySemaphore(_s: *mut c_void) {
+    scheduler_unreachable("box3d-sys: b3DestroySemaphore reached on wasm");
+}
+
+#[no_mangle]
+extern "C" fn b3WaitSemaphore(_s: *mut c_void) {
+    scheduler_unreachable("box3d-sys: b3WaitSemaphore reached on wasm");
+}
+
+#[no_mangle]
+extern "C" fn b3SignalSemaphore(_s: *mut c_void) {
+    scheduler_unreachable("box3d-sys: b3SignalSemaphore reached on wasm");
 }
 
 // ─── mutex (spinlock — physics_world.c and recording.c take these) ───────────

@@ -483,7 +483,7 @@ git submodule at `vendor/box3d` and built by the local `packages/box3d-sys` crat
 [Box3D — C physics inside the same wasm module](#box3d--c-physics-inside-the-same-wasm-module)
 and `BOX3D.md` for the integration reference.
 
-All Rust crates are from **crates.io** — `awsm-renderer` family `0.49`,
+All Rust crates are from **crates.io** — `awsm-renderer` family `0.50`,
 `awsm-audio` family `2.7`, `dominator` / `futures-signals`, `glam` `0.32`,
 `libm` (the wasm libc shim's transcendentals) — with **two** exceptions.
 `awsm-renderer-settings` and `awsm-renderer-stats` (the Settings and Stats
