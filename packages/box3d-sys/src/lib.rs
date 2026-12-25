@@ -3,8 +3,9 @@
 //! Every struct here mirrors `vendor/box3d/include/box3d/*.h` field-for-field
 //! (`types.h`, `id.h`, `math_functions.h`). Layout drift is the #1 foot-gun of
 //! hand-written FFI, so `shim/sizes.c` exports the C compiler's `sizeof` for
-//! each mirrored type and the tests below assert equality — run them on the
-//! host after any Box3D submodule bump.
+//! each mirrored type, and `offsetof` for the fields of the bigger ones, and the
+//! tests below assert equality — run them on the host after any Box3D submodule
+//! bump.
 //!
 //! Conventions:
 //! - C names are kept verbatim (`#[allow(non_snake_case)]` etc.) — this is a
@@ -128,6 +129,9 @@ impl b3BodyId {
 /// A Box3D task, handed to the user task system by `enqueueTask`.
 pub type b3TaskCallback = unsafe extern "C" fn(taskContext: *mut c_void);
 
+/// `b3TaskType` (C enum → int): what a task is for. Only for diagnostics.
+pub type b3TaskType = i32;
+
 /// User task system: enqueue. Return null to signal "executed serially,
 /// don't call finishTask"; otherwise the returned pointer is handed back to
 /// [`b3FinishTaskCallback`] as `userTask`.
@@ -135,7 +139,7 @@ pub type b3EnqueueTaskCallback = unsafe extern "C" fn(
     task: b3TaskCallback,
     taskContext: *mut c_void,
     userContext: *mut c_void,
-    taskName: *const c_char,
+    taskType: b3TaskType,
 ) -> *mut c_void;
 
 /// User task system: block until the given enqueued task completes. Must
@@ -148,10 +152,10 @@ pub type b3FinishTaskCallback =
 pub type b3AssertFcn =
     unsafe extern "C" fn(condition: *const c_char, fileName: *const c_char, lineNumber: i32) -> i32;
 
-/// Allocator overrides (`b3SetAllocator`). NOTE: the free callback receives no
-/// size — a Rust-side allocator must self-describe its allocations.
-pub type b3AllocFcn = unsafe extern "C" fn(size: i32, alignment: i32) -> *mut c_void;
-pub type b3FreeFcn = unsafe extern "C" fn(mem: *mut c_void);
+/// Allocator overrides (`b3SetAllocator`). The free callback receives the size
+/// that was asked for, but not the alignment (it is always 32).
+pub type b3AllocFcn = unsafe extern "C" fn(size: usize, alignment: i32) -> *mut c_void;
+pub type b3FreeFcn = unsafe extern "C" fn(mem: *mut c_void, size: usize);
 
 /// Callbacks this template never installs — opaque on purpose; see `types.h`
 /// for the real signatures before setting one.
@@ -174,11 +178,14 @@ pub struct b3Capacity {
 pub struct b3WorldDef {
     pub gravity: b3Vec3,
     pub restitutionThreshold: f32,
+    pub restitutionIterations: i32,
+    pub enableRestitutionPropagation: bool,
     pub hitEventThreshold: f32,
     pub contactHertz: f32,
     pub contactDampingRatio: f32,
     pub contactSpeed: f32,
     pub maximumLinearSpeed: f32,
+    pub isotropicInertiaTolerance: f32,
     pub frictionCallback: Option<b3OpaqueCallback>,
     pub restitutionCallback: Option<b3OpaqueCallback>,
     pub enableSleep: bool,
@@ -203,17 +210,6 @@ pub const b3_kinematicBody: b3BodyType = 1;
 pub const b3_dynamicBody: b3BodyType = 2;
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct b3MotionLocks {
-    pub linearX: bool,
-    pub linearY: bool,
-    pub linearZ: bool,
-    pub angularX: bool,
-    pub angularY: bool,
-    pub angularZ: bool,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct b3BodyDef {
     pub r#type: b3BodyType,
@@ -225,9 +221,11 @@ pub struct b3BodyDef {
     pub angularDamping: f32,
     pub gravityScale: f32,
     pub sleepThreshold: f32,
+    pub safetyFactor: f32,
     pub name: *const c_char,
     pub userData: *mut c_void,
-    pub motionLocks: b3MotionLocks,
+    /// To lock single axes, use a motion lock joint.
+    pub fixedRotation: bool,
     pub enableSleep: bool,
     pub isAwake: bool,
     pub isBullet: bool,
@@ -255,11 +253,13 @@ pub struct b3SurfaceMaterial {
     pub tangentVelocity: b3Vec3,
     pub userMaterialId: u64,
     pub customColor: u32,
+    pub padding: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct b3ShapeDef {
+    pub name: *const c_char,
     pub userData: *mut c_void,
     pub materials: *mut b3SurfaceMaterial,
     pub materialCount: i32,
@@ -275,6 +275,7 @@ pub struct b3ShapeDef {
     pub enablePreSolveEvents: bool,
     pub invokeContactCreation: bool,
     pub updateBodyMass: bool,
+    pub enableSpeculativeContact: bool,
     /// DO NOT SET — written by `b3DefaultShapeDef` (validation cookie).
     pub internalValue: i32,
 }
@@ -324,8 +325,7 @@ pub struct b3HullFace {
 #[derive(Debug, Clone, Copy)]
 pub struct b3HullData {
     pub version: u64,
-    pub byteCount: i32,
-    pub hash: u32,
+    pub hash: u64,
     pub aabb: b3AABB,
     pub surfaceArea: f32,
     pub volume: f32,
@@ -338,8 +338,12 @@ pub struct b3HullData {
     pub edgeCount: i32,
     pub edgeOffset: i32,
     pub faceCount: i32,
-    pub faceOffset: i32,
     pub planeOffset: i32,
+    pub faceOffset: i32,
+    pub soaVertexOffset: i32,
+    pub soaNormalOffset: i32,
+    pub edgeCosineOffset: i32,
+    pub byteCount: i32,
     pub padding: i32,
 }
 
@@ -352,9 +356,16 @@ pub struct b3BoxHull {
     pub boxVertices: [b3HullVertex; 8],
     pub boxPoints: [b3Vec3; 8],
     pub boxEdges: [b3HullHalfEdge; 24],
+    pub boxPlanes: [b3Plane; 6],
     pub boxFaces: [b3HullFace; 6],
     pub padding: [u8; 2],
-    pub boxPlanes: [b3Plane; 6],
+    pub vx: [f32; 8],
+    pub vy: [f32; 8],
+    pub vz: [f32; 8],
+    pub nx: [f32; 8],
+    pub ny: [f32; 8],
+    pub nz: [f32; 8],
+    pub edgeCosines: [f32; 12],
 }
 
 // ─── types.h: contact events ─────────────────────────────────────────────────
@@ -385,6 +396,11 @@ pub struct b3ContactHitEvent {
     pub normal: b3Vec3,
     /// Approach speed of the two shapes; always positive (m/s).
     pub approachSpeed: f32,
+    /// The velocities of both bodies just before the hit.
+    pub linearVelocityA: b3Vec3,
+    pub angularVelocityA: b3Vec3,
+    pub linearVelocityB: b3Vec3,
+    pub angularVelocityB: b3Vec3,
     pub userMaterialIdA: u64,
     pub userMaterialIdB: u64,
 }
@@ -405,7 +421,7 @@ pub struct b3ContactEvents {
 extern "C" {
     // base.h
     pub fn b3SetAllocator(allocFcn: b3AllocFcn, freeFcn: b3FreeFcn);
-    pub fn b3GetByteCount() -> i32;
+    pub fn b3GetByteCount() -> i64;
     pub fn b3SetAssertFcn(assertFcn: b3AssertFcn);
 
     // types.h defaults
@@ -506,7 +522,6 @@ mod tests {
         b3dsys_sizeof_b3ShapeId: b3ShapeId,
         b3dsys_sizeof_b3Capacity: b3Capacity,
         b3dsys_sizeof_b3WorldDef: b3WorldDef,
-        b3dsys_sizeof_b3MotionLocks: b3MotionLocks,
         b3dsys_sizeof_b3BodyDef: b3BodyDef,
         b3dsys_sizeof_b3Filter: b3Filter,
         b3dsys_sizeof_b3SurfaceMaterial: b3SurfaceMaterial,
@@ -519,6 +534,44 @@ mod tests {
         b3dsys_sizeof_b3ContactBeginTouchEvent: b3ContactBeginTouchEvent,
         b3dsys_sizeof_b3ContactEndTouchEvent: b3ContactEndTouchEvent,
         b3dsys_sizeof_b3ContactHitEvent: b3ContactHitEvent,
+    }
+
+    // The same for where each field is: a size doesn't notice two fields of the
+    // same type that swapped places.
+    macro_rules! offset_checks {
+        ($($name:ident: $ty:ident { $($field:ident),+ $(,)? }),+ $(,)?) => {
+            $(
+                #[test]
+                fn $name() {
+                    extern "C" {
+                        fn $name(index: i32) -> i32;
+                    }
+                    let mirror = [$((stringify!($field), core::mem::offset_of!($ty, $field))),+];
+                    for (i, (field, offset)) in mirror.iter().enumerate() {
+                        assert_eq!(
+                            unsafe { $name(i as i32) } as usize,
+                            *offset,
+                            concat!("C offsetof vs Rust offset_of mismatch for ", stringify!($ty), ".{}"),
+                            field,
+                        );
+                    }
+                }
+            )+
+        };
+    }
+
+    offset_checks! {
+        b3dsys_offsets_b3Capacity: b3Capacity { staticShapeCount, dynamicShapeCount, staticBodyCount, dynamicBodyCount, contactCount },
+        b3dsys_offsets_b3WorldDef: b3WorldDef { gravity, restitutionThreshold, restitutionIterations, enableRestitutionPropagation, hitEventThreshold, contactHertz, contactDampingRatio, contactSpeed, maximumLinearSpeed, isotropicInertiaTolerance, frictionCallback, restitutionCallback, enableSleep, enableContinuous, workerCount, enqueueTask, finishTask, userTaskContext, userData, createDebugShape, destroyDebugShape, userDebugShapeContext, capacity, internalValue },
+        b3dsys_offsets_b3BodyDef: b3BodyDef { r#type, position, rotation, linearVelocity, angularVelocity, linearDamping, angularDamping, gravityScale, sleepThreshold, safetyFactor, name, userData, fixedRotation, enableSleep, isAwake, isBullet, isEnabled, allowFastRotation, enableContactRecycling, internalValue },
+        b3dsys_offsets_b3Filter: b3Filter { categoryBits, maskBits, groupIndex },
+        b3dsys_offsets_b3SurfaceMaterial: b3SurfaceMaterial { friction, restitution, rollingResistance, tangentVelocity, userMaterialId, customColor, padding },
+        b3dsys_offsets_b3ShapeDef: b3ShapeDef { name, userData, materials, materialCount, baseMaterial, density, explosionScale, filter, enableCustomFiltering, isSensor, enableSensorEvents, enableContactEvents, enableHitEvents, enablePreSolveEvents, invokeContactCreation, updateBodyMass, enableSpeculativeContact, internalValue },
+        b3dsys_offsets_b3HullData: b3HullData { version, hash, aabb, surfaceArea, volume, innerRadius, center, centralInertia, vertexCount, vertexOffset, pointOffset, edgeCount, edgeOffset, faceCount, planeOffset, faceOffset, soaVertexOffset, soaNormalOffset, edgeCosineOffset, byteCount, padding },
+        b3dsys_offsets_b3BoxHull: b3BoxHull { base, boxVertices, boxPoints, boxEdges, boxPlanes, boxFaces, padding, vx, vy, vz, nx, ny, nz, edgeCosines },
+        b3dsys_offsets_b3ContactHitEvent: b3ContactHitEvent { shapeIdA, shapeIdB, contactId, point, normal, approachSpeed, linearVelocityA, angularVelocityA, linearVelocityB, angularVelocityB, userMaterialIdA, userMaterialIdB },
+        b3dsys_offsets_b3ContactEvents: b3ContactEvents { beginEvents, endEvents, hitEvents, beginCount, endCount, hitCount },
+        b3dsys_offsets_b3ContactId: b3ContactId { index1, world0, padding, generation },
     }
 
     /// Box3D's world table is a global — creating worlds from two test threads

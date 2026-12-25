@@ -1,10 +1,10 @@
 // SSE2 → wasm simd128 compatibility header for Box3D on wasm32-unknown-unknown.
 //
-// Box3D's SIMD math (`src/simd.h` / `simd.c`, consumed by the contact solver
-// and friends) is written against SSE2. Compiled with `-msimd128
+// Box3D's SIMD math (`src/simd_sse2.h`, `simd.h` and `simd.c`, consumed by the
+// contact solver and friends) is written against SSE2. Compiled with `-msimd128
 // -DB3_CPU_WASM`, core.h selects that SSE2 path and this header maps the small
-// intrinsic surface it actually uses (33 intrinsics, all 4-wide float ops —
-// census in BOX3D.md) onto clang's builtin `wasm_simd128.h`. Every mapped op
+// intrinsic surface it actually uses (4-wide float ops, and a few on integers
+// for lane masks and indices) onto clang's builtin `wasm_simd128.h`. Every mapped op
 // is IEEE-exact, so results are bit-identical to the scalar build (Box3D
 // deliberately avoids the one approximate SSE op, `_mm_rsqrt_ps`, for exactly
 // this determinism — it is intentionally NOT provided here).
@@ -23,11 +23,12 @@
 // makes brace initializers (`static const b3V32 x = {0,0,0,0}`), the b3128
 // union overlay, and `__builtin_shufflevector` all work unchanged.
 typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));
-typedef double __m128d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));
 
 // Bit-reinterpret between our float vector and wasm_simd128.h's v128_t.
 #define B3DSYS_V128(a) ((v128_t)(a))
 #define B3DSYS_M128(a) ((__m128)(a))
+#define B3DSYS_M128I(a) ((__m128i)(a))
 
 #define _MM_SHUFFLE(fp3, fp2, fp1, fp0) (((fp3) << 6) | ((fp2) << 4) | ((fp1) << 2) | (fp0))
 
@@ -140,12 +141,12 @@ static inline __m128 _mm_setzero_ps(void)
 	return B3DSYS_M128(wasm_f32x4_const_splat(0.0f));
 }
 
-static inline __m128 _mm_load_ps(const float* p)
+static inline __m128 _mm_loadu_ps(const float* p)
 {
 	return B3DSYS_M128(wasm_v128_load(p));
 }
 
-static inline void _mm_store_ps(float* p, __m128 a)
+static inline void _mm_storeu_ps(float* p, __m128 a)
 {
 	wasm_v128_store(p, B3DSYS_V128(a));
 }
@@ -156,17 +157,69 @@ static inline __m128 _mm_load_ss(const float* p)
 	return B3DSYS_M128(wasm_v128_load32_zero(p));
 }
 
-// Load one double (i.e. 8 bytes = two packed floats in Box3D's usage) into the
-// low half, zero the high half. Box3D only uses this via the
-// `_mm_castpd_ps(_mm_load_sd(...))` two-floats idiom.
-static inline __m128d _mm_load_sd(const double* p)
-{
-	return (__m128d)(wasm_v128_load64_zero(p));
-}
+// ── integers ──────────────────────────────────────────────────────────────────
 
-static inline __m128 _mm_castpd_ps(__m128d a)
+static inline __m128 _mm_castsi128_ps(__m128i a)
 {
 	return (__m128)(a);
+}
+
+static inline __m128i _mm_castps_si128(__m128 a)
+{
+	return (__m128i)(a);
+}
+
+static inline __m128i _mm_setzero_si128(void)
+{
+	return B3DSYS_M128I(wasm_i32x4_const_splat(0));
+}
+
+static inline __m128i _mm_set1_epi32(int v)
+{
+	return B3DSYS_M128I(wasm_i32x4_splat(v));
+}
+
+// Memory order, like _mm_setr_ps.
+static inline __m128i _mm_setr_epi32(int e0, int e1, int e2, int e3)
+{
+	return B3DSYS_M128I(wasm_i32x4_make(e0, e1, e2, e3));
+}
+
+// set = highest lane first.
+static inline __m128i _mm_set_epi32(int e3, int e2, int e1, int e0)
+{
+	return B3DSYS_M128I(wasm_i32x4_make(e0, e1, e2, e3));
+}
+
+static inline __m128i _mm_loadu_si128(const __m128i* p)
+{
+	return B3DSYS_M128I(wasm_v128_load(p));
+}
+
+// Load 8 bytes into the low half, zero the high half. Needs no alignment.
+static inline __m128i _mm_loadl_epi64(const __m128i* p)
+{
+	return B3DSYS_M128I(wasm_v128_load64_zero(p));
+}
+
+static inline __m128i _mm_add_epi32(__m128i a, __m128i b)
+{
+	return B3DSYS_M128I(wasm_i32x4_add(B3DSYS_V128(a), B3DSYS_V128(b)));
+}
+
+static inline __m128i _mm_or_si128(__m128i a, __m128i b)
+{
+	return B3DSYS_M128I(wasm_v128_or(B3DSYS_V128(a), B3DSYS_V128(b)));
+}
+
+static inline __m128i _mm_cmpeq_epi32(__m128i a, __m128i b)
+{
+	return B3DSYS_M128I(wasm_i32x4_eq(B3DSYS_V128(a), B3DSYS_V128(b)));
+}
+
+static inline int _mm_cvtsi128_si32(__m128i a)
+{
+	return wasm_i32x4_extract_lane(B3DSYS_V128(a), 0);
 }
 
 // ── lane extraction / movement ────────────────────────────────────────────────
@@ -200,3 +253,7 @@ static inline int _mm_movemask_ps(__m128 a)
 static inline void _mm_pause(void)
 {
 }
+
+// A hint to the cache; wasm has none.
+#define _MM_HINT_T0 3
+#define _mm_prefetch(p, hint) ((void)(p), (void)(hint))
