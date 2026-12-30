@@ -111,7 +111,7 @@ const PERIOD_EMA_ALPHA: f64 = 0.1;
 /// release to the next, so a browser that cached an older transcoder (wasm
 /// included: the worker carries the query over to it) would otherwise pair
 /// it with the new JS. Bump it together with awsm-renderer in Cargo.toml.
-const BASIS_VERSION: &str = "0.53.0";
+const BASIS_VERSION: &str = "0.54.0";
 
 /// A drawn ball that moves farther than this in one frame (m) teleported
 /// (physics' fall-through respawn): under TAA its motion history is reset,
