@@ -16,7 +16,7 @@
 //!      isolation (COOP/COEP) is required** — posting a `WebAssembly.Module` is
 //!      not gated by it.
 //!    - `payload` = the per-worker startup data (here
-//!      `{ canvas, origin, msaa, smaa }`).
+//!      `{ canvas, origin, app_base, aa, drawing }`).
 //! 3. Worker side: `await init({ module_or_path: wasm_module })` (no `memory`
 //!    arg → fresh memory), then call [`crate::game_worker_start`].
 

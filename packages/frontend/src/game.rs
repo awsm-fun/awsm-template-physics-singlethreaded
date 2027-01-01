@@ -22,8 +22,8 @@
 //!    main.
 //!
 //! The Settings and the Stats panel are awsm-renderer-kit's: main posts the
-//! kit's `anti-alias` / `resize` / `taa-scale` / `stats-view` / `stats-page`
-//! here, and this worker applies the settings and runs the stats collector
+//! kit's `anti-alias` / `resize` / `taa-scale` / `graphics` / `measure` /
+//! `stats-view` / `stats-page` here, and this worker applies the settings and runs the stats collector
 //! (see `stats`), which times the frame's phases and the steps' phases only
 //! while their groups are open.
 //!
@@ -56,8 +56,9 @@ use web_sys::OffscreenCanvas;
 use awsm_renderer::preallocation::Preallocation;
 use awsm_renderer::transforms::TransformKey;
 use awsm_renderer_settings::{
-    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode,
-    SettingsToPage, SettingsToWorker,
+    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode, Drawing,
+    GraphicsToPage, GraphicsToWorker, Measuring, SceneGraphics, SettingsToPage, SettingsToWorker,
+    Switches,
 };
 use awsm_renderer_stats::{
     post_report, stats_logging, FrameInput, RendererTimings, StatsCollector, StatsToWorker,
@@ -247,6 +248,12 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
         .unwrap_or_default();
     let desired_aa = AaMode::from_id(&aa_id)
         .ok_or_else(|| JsValue::from_str(&format!("game worker: unknown aa mode {aa_id:?}")))?;
+    // How main wants it drawn: forward or not (Advanced graphics).
+    let drawing = js_sys::Reflect::get(&payload, &JsValue::from_str("drawing"))
+        .ok()
+        .and_then(|v| v.as_string())
+        .map(|query| Drawing::from_query(&query))
+        .unwrap_or_default();
 
     let gpu = match navigator_gpu() {
         Some(gpu) => gpu,
@@ -263,7 +270,7 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
         .with_device_request_limits(DeviceRequestLimits::max_all());
 
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(err) = run(gpu_builder, canvas, origin, desired_aa).await {
+        if let Err(err) = run(gpu_builder, canvas, origin, desired_aa, drawing).await {
             tracing::error!("game worker: {err:?}");
             post_to_main(&RenderMsg::Error {
                 message: format!("{err:?}"),
@@ -280,7 +287,11 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
 ///
 /// Measure again when the scene changes: `renderer.meshes.geometry_pool_used_bytes()`
 /// is the first number, and the second is about a fifteenth of it.
-fn scene_geometry() -> Preallocation {
+fn scene_geometry(drawing: Drawing) -> Preallocation {
+    if drawing.forward {
+        // That path keeps the geometry in another way, and grows into it.
+        return Preallocation::default();
+    }
     Preallocation {
         mesh_geometry_bytes: 202_000,
         mesh_index_bytes: 14_000,
@@ -295,6 +306,7 @@ async fn run(
     canvas: OffscreenCanvas,
     origin: String,
     desired_aa: AaMode,
+    drawing: Drawing,
 ) -> Result<(), JsValue> {
     use awsm_renderer::camera::CameraParams;
     use awsm_renderer::AwsmRendererBuilder;
@@ -321,6 +333,7 @@ async fn run(
     // device, whose default is MSAA off.)
     let pending_aa: PendingAa = Rc::new(Cell::new(None));
     let pending_taa_scale: PendingTaaScale = Rc::new(Cell::new(None));
+    let advanced = Advanced::default();
     let stats: SharedStats = Rc::new(RefCell::new(StatsCollector::new(stats::config())));
     install_message_handler(
         canvas.clone(),
@@ -329,6 +342,7 @@ async fn run(
         drops.clone(),
         pending_aa.clone(),
         pending_taa_scale.clone(),
+        advanced.clone(),
         stats.clone(),
     );
     // The panel's "starting…" until the scene is on screen.
@@ -340,7 +354,9 @@ async fn run(
     // `Init` — device + core GPU resources — takes visible time here.
     let mut renderer = AwsmRendererBuilder::new(gpu_builder)
         .with_anti_aliasing(desired_aa.to_anti_aliasing())
-        .with_preallocation(scene_geometry())
+        // Forward, or by a visibility buffer: main decides (`DRAW_FORWARD`).
+        .with_features(drawing.features(Default::default()))
+        .with_preallocation(scene_geometry(drawing))
         // GPU timing for the Stats panel's GPU group (the CPU tier is `Off`
         // except while the renderer group is open: the stats collector's
         // `begin_renderer_frame` switches it): `Frame` tier = timestamp
@@ -456,6 +472,13 @@ async fn run(
     )
     .await
     .map_err(|e| JsValue::from_str(&format!("load_scene_for_player: {e}")))?;
+    // Advanced graphics: main hears which switches there are, as the scene has
+    // them, before anything is changed.
+    let graphics = SceneGraphics::new(&renderer, &loaded.lights);
+    post_to_page(&GraphicsToPage::GraphicsOptions {
+        values: graphics.options(),
+    });
+    *advanced.scene.borrow_mut() = Some(graphics);
     // The loader builds the scene's particle emitters; the host ticks them
     // each frame (as it advances the clips), in the render loop below.
     let mut particles = awsm_renderer_scene_loader::ParticleDriver::new(&loaded);
@@ -614,6 +637,23 @@ async fn run(
                         }
                     }
                     *cell.borrow_mut() = Some(r);
+                    done.set(false);
+                });
+            } else if let Some((id, values)) = advanced.pending.take() {
+                // A switch of Advanced graphics: the same way, as it can
+                // compile, too.
+                reconfiguring.set(true);
+                let cell = cell.clone();
+                let done = reconfiguring.clone();
+                let advanced = advanced.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let (renderer, scene) = (cell.borrow_mut().take(), advanced.scene.take());
+                    if let (Some(mut renderer), Some(mut scene)) = (renderer, scene) {
+                        let error = scene.apply(&mut renderer, &values).await.err();
+                        *cell.borrow_mut() = Some(renderer);
+                        advanced.scene.replace(Some(scene));
+                        post_to_page(&GraphicsToPage::GraphicsDone { id, error });
+                    }
                     done.set(false);
                 });
             }
@@ -812,6 +852,16 @@ async fn run(
         // The renderer's time is the frame minus the physics steps; the
         // physics group carries the whole worker's lane of the frame budget.
         let worker_ms = perf.now() - work_t0;
+        // Advanced graphics times the picture as it is now.
+        let mut measuring = advanced.measuring.borrow_mut();
+        let measured = measuring
+            .as_mut()
+            .and_then(|timer| timer.frame(vsync_ms, worker_ms - step_ms));
+        if let Some(measured) = measured {
+            *measuring = None;
+            post_to_page(&GraphicsToPage::Measured(measured));
+        }
+        drop(measuring);
         let input = FrameInput::new(vsync_ms, worker_ms - step_ms);
         let window = stats.end_frame(input, &RendererTimings);
         physics_stats.frame(substeps, step_ms, worker_ms);
@@ -838,10 +888,40 @@ async fn run(
     Ok(())
 }
 
+/// Advanced graphics, between the messages and the render loop: what main asked
+/// for and the loop has not done yet.
+#[derive(Clone, Default)]
+struct Advanced {
+    /// The loaded scene's switches.
+    scene: Rc<RefCell<Option<SceneGraphics>>>,
+    /// The latest switches, with the message's id. A newer one replaces one not
+    /// applied yet.
+    pending: Rc<Cell<Option<(u32, Switches)>>>,
+    /// Times the picture as it is, over some frames.
+    measuring: Rc<RefCell<Option<Measuring>>>,
+}
+
+impl Advanced {
+    fn handle(&self, message: GraphicsToWorker) {
+        match message {
+            GraphicsToWorker::Graphics { id, values } => self.pending.set(Some((id, values))),
+            GraphicsToWorker::Measure {
+                id,
+                settle,
+                samples,
+            } => {
+                self.measuring
+                    .replace(Some(Measuring::new(id, settle, samples)));
+            }
+        }
+    }
+}
+
 /// Install this worker's `onmessage`, replacing the bootstrap's init handler
 /// (which has done its job). Applies main's messages — the kit's Settings and
 /// stats ones, then input/camera/drop — to the shared local state the render
 /// loop reads.
+#[allow(clippy::too_many_arguments)]
 fn install_message_handler(
     canvas: OffscreenCanvas,
     input: SharedInput,
@@ -849,13 +929,15 @@ fn install_message_handler(
     drops: DropQueue,
     pending_aa: PendingAa,
     pending_taa_scale: PendingTaaScale,
+    advanced: Advanced,
     stats: SharedStats,
 ) {
     let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
     let cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
         let data = e.data();
         // The kit's messages first: Settings' `resize`, `anti-alias` and
-        // `taa-scale`, the stats panel's `stats-view` and `stats-page`.
+        // `taa-scale`, `graphics` and `measure` of Advanced graphics, the stats
+        // panel's `stats-view` and `stats-page`.
         match SettingsToWorker::from_js(&data) {
             // Canvas resize (the Settings panel follows the canvas's layout
             // size and the resolution slider): the worker owns the
@@ -884,6 +966,16 @@ fn install_message_handler(
             Some(Err(err)) => {
                 post_to_main(&RenderMsg::Error {
                     message: format!("a settings message did not parse: {err}"),
+                });
+                return;
+            }
+            None => {}
+        }
+        match GraphicsToWorker::from_js(&data) {
+            Some(Ok(message)) => return advanced.handle(message),
+            Some(Err(err)) => {
+                post_to_main(&RenderMsg::Error {
+                    message: format!("an Advanced graphics message did not parse: {err}"),
                 });
                 return;
             }
