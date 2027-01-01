@@ -352,6 +352,9 @@ pub enum RenderMsg {
     Progress { message: String },
     /// The first few frames have presented — the scene is on screen.
     Ready,
+    /// The browser took the GPU away for good (a driver reset, a crashed GPU
+    /// process). Only a reload brings it back.
+    GpuLost { reason: String },
     /// Something failed in the worker.
     Error { message: String },
 }
