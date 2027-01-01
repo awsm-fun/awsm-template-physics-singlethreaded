@@ -440,6 +440,14 @@ fn setup(
                     settings.tune_ready();
                     graphics.ready();
                 }
+                // Every later frame would be silently blank. Say so on the page.
+                Ok(RenderMsg::GpuLost { reason }) => {
+                    graphics.lost(); // what was switched there may be why
+                    let message =
+                        format!("the GPU was lost ({reason}): reload the page to start again");
+                    loading_log(&format!("ERROR: {message}"));
+                    status.set(format!("worker error: {message}"));
+                }
                 Ok(RenderMsg::Error { message }) => {
                     loading_log(&format!("ERROR: {message}"));
                     status.set(format!("worker error: {message}"));
