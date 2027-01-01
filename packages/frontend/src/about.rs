@@ -224,7 +224,7 @@ fn about_tab() -> Vec<Dom> {
             ("F", "fullscreen (Esc leaves it)"),
             (
                 "Stats, Settings",
-                "what each thread is doing; resolution and anti-aliasing",
+                "what each thread is doing; resolution, anti-aliasing, and what each effect costs",
             ),
         ]),
         heading("How it works"),
@@ -310,7 +310,8 @@ fn stats_tab() -> Vec<Dom> {
             (
                 "missed frames",
                 "Refreshes that went by without a new frame. A steady count is visible \
-                 stutter: lower the resolution or the anti-aliasing in Settings.",
+                 stutter: lower the resolution or the anti-aliasing in Settings, or see \
+                 what each effect costs in its Advanced graphics.",
             ),
         ]),
         lane_heading("GPU", Lane::Gpu),

@@ -24,6 +24,8 @@
 //!   main ──(kit: resize / anti-alias, on a Settings change)──▶ worker
 //!   main ──(kit: taa-scale, from the resolution auto-tuner)──▶ worker
 //!   worker ──(kit: aa-compile-*)──▶ main ──▶ "compiling pipelines" overlay
+//!   main ──(kit: graphics / measure, from Advanced graphics)──▶ worker
+//!   worker ──(kit: graphics-options / graphics-done / measured)──▶ main ──▶ Advanced graphics
 //!   worker ──(kit: stats, ~1 Hz)──▶ main ──▶ stats panel
 //!   main ──(kit: stats-view on a panel toggle, stats-page ~1 Hz)──▶ worker
 //! ```

@@ -59,7 +59,7 @@ pub fn boot() -> Result<(), JsValue> {
 }
 
 /// The worker-side entry point the bootstrap JS calls after init. `payload` is
-/// `{ canvas: OffscreenCanvas, origin: String, msaa: bool, smaa: bool }`.
+/// `{ canvas, origin, app_base, aa, drawing }`, as `main_thread` puts it together.
 #[wasm_bindgen]
 pub fn game_worker_start(payload: JsValue) -> Result<(), JsValue> {
     install_tracing();
